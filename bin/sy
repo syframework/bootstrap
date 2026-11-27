@@ -374,10 +374,17 @@ function sy_usage(): void {
 	echo <<<TXT
 sy — project installer
 
-  sy install [--dry-run] [--no-db] [--no-build] [--no-templates]
+  sy install [quiet] [no-build] [no-db] [no-templates]
         Idempotent: generate the missing INI files, run extra.sy.install,
         synchronise the plugin files, build when stale, migrate when the
         project is configured.
+
+  sy plan               Same pass, printing the commands instead of running
+                        them. The modifiers are positional so that Composer
+                        forwards them: `composer sy install quiet` works,
+                        `composer sy install --quiet` does not (Composer
+                        consumes the flag). The --form is accepted when the
+                        binary is called directly.
 
   sy sync [--no-templates]   Copy the plugin files only
   sy build                   Force the asset build (extra.sy.build)
@@ -403,17 +410,20 @@ function sy_main(array $argv): int {
 	$arguments = [];
 	$known     = ['dry-run', 'no-db', 'no-build', 'no-templates', 'quiet'];
 
+	// Composer consumes every --flag placed after a script name, so the same
+	// modifiers are accepted as positional tokens: `composer sy install quiet`
+	// and `protected/vendor/bin/sy install --quiet` mean the same thing.
 	foreach (array_slice($argv, 2) as $arg) {
-		if (!str_starts_with($arg, '--')) {
-			$arguments[] = $arg;
+		$name = str_starts_with($arg, '--') ? substr($arg, 2) : $arg;
+		if (in_array($name, $known, true)) {
+			$options[$name] = true;
 			continue;
 		}
-		$name = substr($arg, 2);
-		if (!in_array($name, $known, true)) {
+		if (str_starts_with($arg, '--')) {
 			sy_out('unknown option: ' . $arg);
 			return 2;
 		}
-		$options[$name] = true;
+		$arguments[] = $arg;
 	}
 
 	if (!empty($options['quiet'])) $GLOBALS['sy_quiet'] = true;
@@ -423,6 +433,9 @@ function sy_main(array $argv): int {
 	$vendor = sy_vendor($root);
 
 	switch ($verb) {
+		case 'plan':
+			$options['dry-run'] = true;
+			// no break: plan is install with the dry-run modifier
 		case 'install':
 			return sy_install($root, [
 				'dry-run'      => !empty($options['dry-run']),

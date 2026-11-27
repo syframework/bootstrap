@@ -271,6 +271,61 @@ class ConsoleTest extends TestCase {
 		$this->assertSame($this->dir, \sy_root());
 	}
 
+	/**
+	 * Minimal project wired like eater: nested vendor, one plugin with sql,
+	 * a configuration file so the project counts as configured.
+	 */
+	private function project(): void {
+		$this->writeJson('composer.json', ['config' => ['vendor-dir' => 'protected/vendor']]);
+		mkdir($this->dir . '/protected/vendor/bin', 0777, true);
+		mkdir($this->dir . '/protected/vendor/sy/bootstrap-article/sql', 0777, true);
+		mkdir($this->dir . '/protected/sql', 0777, true);
+		$this->write('protected/conf/database.ini', "host=localhost\n");
+		$GLOBALS['_composer_bin_dir'] = $this->dir . '/protected/vendor/bin';
+	}
+
+	public function testPlanPrintsTheCommandsInsteadOfRunningThem() {
+		$this->project();
+		unset($GLOBALS['sy_quiet']);
+
+		ob_start();
+		$code = \sy_main(['sy', 'plan']);
+		$out  = ob_get_clean();
+
+		// No flyway binary exists in this fixture: a real install would fail.
+		$this->assertSame(0, $code);
+		$this->assertStringContainsString('db repair: core', $out);
+		$this->assertStringContainsString("--task 'migrate'", $out);
+		$this->assertStringContainsString('-table=flyway_article_history', $out);
+	}
+
+	public function testModifiersAreAcceptedAsPositionalTokens() {
+		$this->project();
+		unset($GLOBALS['sy_quiet']);
+
+		ob_start();
+		$code = \sy_main(['sy', 'install', 'quiet', 'no-db', 'no-build', 'no-templates']);
+		$out  = ob_get_clean();
+
+		$this->assertSame(0, $code);
+		$this->assertSame('', $out);
+	}
+
+	public function testDbKeepsItsPositionalTask() {
+		$this->project();
+		$commands = [];
+		$GLOBALS['sy_run'] = function ($command, $tty) use (&$commands) {
+			$commands[] = $command;
+			return 0;
+		};
+
+		$this->assertSame(0, \sy_main(['sy', 'db', 'info']));
+
+		$this->assertCount(2, $commands);
+		$this->assertStringContainsString("--task 'info'", $commands[0]);
+		$this->assertStringContainsString('flyway_article_history', $commands[1]);
+	}
+
 	private function write(string $relative, string $content): void {
 		$file = $this->dir . '/' . $relative;
 		if (!is_dir(dirname($file))) mkdir(dirname($file), 0777, true);

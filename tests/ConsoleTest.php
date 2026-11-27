@@ -326,6 +326,36 @@ class ConsoleTest extends TestCase {
 		$this->assertStringContainsString('flyway_article_history', $commands[1]);
 	}
 
+	public function testDryRunIsAModifierOfEveryVerb() {
+		$this->project();
+		unset($GLOBALS['sy_quiet'], $GLOBALS['sy_dry_run']);
+
+		ob_start();
+		$install = \sy_main(['sy', 'install', 'dry-run']);
+		$out     = ob_get_clean();
+		$this->assertSame(0, $install);
+		$this->assertStringContainsString("db migrate: core", $out);
+
+		ob_start();
+		$db  = \sy_main(['sy', 'db', 'info', 'dry-run']);
+		$out = ob_get_clean();
+		$this->assertSame(0, $db);
+		$this->assertStringContainsString("--task 'info'", $out);
+		$this->assertStringContainsString('db info: plugin article', $out);
+	}
+
+	public function testPlanIsAnAbbreviationOfInstallDryRun() {
+		$this->project();
+		unset($GLOBALS['sy_quiet'], $GLOBALS['sy_dry_run']);
+
+		ob_start();
+		$plan = \sy_main(['sy', 'plan']);
+		$out  = ob_get_clean();
+
+		$this->assertSame(0, $plan);
+		$this->assertStringContainsString('db repair: core', $out);
+	}
+
 	private function write(string $relative, string $content): void {
 		$file = $this->dir . '/' . $relative;
 		if (!is_dir(dirname($file))) mkdir(dirname($file), 0777, true);

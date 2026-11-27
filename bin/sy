@@ -374,17 +374,22 @@ function sy_usage(): void {
 	echo <<<TXT
 sy — project installer
 
-  sy install [quiet] [no-build] [no-db] [no-templates]
-        Idempotent: generate the missing INI files, run extra.sy.install,
-        synchronise the plugin files, build when stale, migrate when the
-        project is configured.
+  sy install            Idempotent: generate the missing INI files, run
+                        extra.sy.install, synchronise the plugin files,
+                        build when stale, migrate when the project is
+                        configured.
 
-  sy plan               Same pass, printing the commands instead of running
-                        them. The modifiers are positional so that Composer
-                        forwards them: `composer sy install quiet` works,
-                        `composer sy install --quiet` does not (Composer
-                        consumes the flag). The --form is accepted when the
-                        binary is called directly.
+Modifiers, positional so that Composer forwards them, valid on every verb:
+  dry-run               print the commands instead of running them
+  quiet                 print nothing (exit code only)
+  no-build, no-db       skip the build / the migrations (install)
+  no-templates          skip the template copy (install, sync)
+
+  composer sy install dry-run     composer sy db info dry-run
+  composer sy install quiet       composer sy sync no-templates
+
+`plan` is an abbreviation of `install dry-run`. The --form (--dry-run,
+--quiet, …) is accepted when the binary is called directly.
 
   sy sync [--no-templates]   Copy the plugin files only
   sy build                   Force the asset build (extra.sy.build)
@@ -427,6 +432,7 @@ function sy_main(array $argv): int {
 	}
 
 	if (!empty($options['quiet'])) $GLOBALS['sy_quiet'] = true;
+	if (!empty($options['dry-run'])) $GLOBALS['sy_dry_run'] = true;
 
 	$root   = sy_root();
 	$config = sy_config($root);
@@ -434,8 +440,9 @@ function sy_main(array $argv): int {
 
 	switch ($verb) {
 		case 'plan':
-			$options['dry-run'] = true;
-			// no break: plan is install with the dry-run modifier
+			// Abbreviation of `install dry-run`; dry-run itself works on every verb.
+			$GLOBALS['sy_dry_run'] = true;
+			// no break
 		case 'install':
 			return sy_install($root, [
 				'dry-run'      => !empty($options['dry-run']),

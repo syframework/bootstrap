@@ -33,7 +33,7 @@
 		"bin/sy"
 	],
 	"require-dev": {
-		"phpunit/phpunit": "^10"
+		"phpunit/phpunit": "^13"
 	},
 	"autoload-dev": {
 		"psr-4": {

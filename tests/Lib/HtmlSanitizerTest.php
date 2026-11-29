@@ -1,6 +1,7 @@
 <?php
 namespace Sy\Test\Lib;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Sy\Bootstrap\Lib\HtmlSanitizer;
 
@@ -30,9 +31,7 @@ class HtmlSanitizerTest extends TestCase {
 		$this->assertStringNotContainsString('data:', HtmlSanitizer::sanitize('<img src="data:image/png;base64,AAA">'));
 	}
 
-	/**
-	 * @dataProvider classProvider
-	 */
+	#[DataProvider('classProvider')]
 	public function testClassIsPreserved($html, $expected) {
 		$this->assertSame($expected, HtmlSanitizer::sanitize($html));
 	}
@@ -48,9 +47,7 @@ class HtmlSanitizerTest extends TestCase {
 		];
 	}
 
-	/**
-	 * @dataProvider componentAttributeProvider
-	 */
+	#[DataProvider('componentAttributeProvider')]
 	public function testComponentAttributesArePreserved($attribute, $value) {
 		$html = '<div ' . $attribute . '="' . $value . '">x</div>';
 		$this->assertStringContainsString($attribute . '="' . $value . '"', HtmlSanitizer::sanitize($html));
@@ -223,9 +220,8 @@ class HtmlSanitizerTest extends TestCase {
 
 	/**
 	 * Real samples: the loss must stay inside the documented consequences.
-	 *
-	 * @dataProvider fixtureProvider
 	 */
+	#[DataProvider('fixtureProvider')]
 	public function testFixtureLosesOnlyDocumentedElements($file) {
 		$html = file_get_contents(__DIR__ . '/../fixtures/' . $file);
 		$out  = HtmlSanitizer::sanitize($html);

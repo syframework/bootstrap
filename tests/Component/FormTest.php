@@ -1,9 +1,11 @@
 <?php
 namespace Sy\Test\Component;
 
+use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\TestCase;
 use Sy\Bootstrap\Component\Form;
 
+#[AllowMockObjectsWithoutExpectations]
 class FormTest extends TestCase {
 
 	/**
@@ -197,9 +199,12 @@ class FormTest extends TestCase {
 	}
 
 	protected function setUp(): void {
+		// The two abstract methods of Sy\Component\Html\Form, and nothing else:
+		// the helpers under test (addRange, addAntiSpamField) must stay real.
 		$this->form = $this->getMockBuilder(Form::class)
 			->disableOriginalConstructor()
-			->getMockForAbstractClass();
+			->onlyMethods(['init', 'submitAction'])
+			->getMock();
 	}
 
 }

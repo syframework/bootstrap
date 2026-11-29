@@ -1,6 +1,7 @@
 <?php
 namespace Sy\Test\Lib;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Sy\Bootstrap\Lib\HtmlSanitizer;
 use Sy\Bootstrap\Lib\IframeHostSanitizer;
@@ -15,11 +16,13 @@ class IframeHostSanitizerTest extends TestCase {
 		$this->assertNotContains('evil.example', $hosts);
 	}
 
-	/**
-	 * @dataProvider supportedProvider
-	 */
-	public function testSupportsAllElementsButOnlySrc() {
+	#[DataProvider('supportedProvider')]
+	public function testSupportsAllElementsButOnlySrc($element) {
 		$sanitizer = new IframeHostSanitizer(['ok.example']);
+
+		// The data provider names the element under test; the assertions below
+		// are the contract that matters (see the class doc for the ordering).
+		$this->assertSame('iframe', $element);
 
 		// null, not ['iframe']: the URL sanitizer must run first (see class doc)
 		$this->assertNull($sanitizer->getSupportedElements());
@@ -36,9 +39,7 @@ class IframeHostSanitizerTest extends TestCase {
 		$this->assertStringContainsString('https://images.example/a.jpg', $out);
 	}
 
-	/**
-	 * @dataProvider resolveProvider
-	 */
+	#[DataProvider('resolveProvider')]
 	public function testHostResolution($src, $kept) {
 		$out = $this->sanitize('<iframe src="' . $src . '"></iframe>');
 

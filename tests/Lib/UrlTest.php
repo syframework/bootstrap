@@ -1,12 +1,14 @@
 <?php
 namespace Sy\Test\Lib;
 
+use PHPUnit\Framework\Attributes\BackupStaticProperties;
 use PHPUnit\Framework\TestCase;
 use Sy\Bootstrap\Lib\Url;
 
 /**
- * @backupStaticAttributes enabled
+ * The converter registry is static: every test starts from a clean one.
  */
+#[BackupStaticProperties(true)]
 class UrlTest extends TestCase {
 
 	public function testBuildWithoutConverter() {

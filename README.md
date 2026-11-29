@@ -8,6 +8,22 @@ A library for starting to create a website. Used in [sy/project](https://github.
 $ composer require sy/bootstrap
 ```
 
+## Upgrading to 3.0
+
+`3.0.0` removes `Sy\Bootstrap\Plugin`. The project lifecycle lives in `bin/sy` only, and a project declares one hook per Composer run:
+
+```json
+"scripts": {
+	"post-create-project-cmd": ["@sy install"],
+	"post-install-cmd": ["@sy install"],
+	"post-update-cmd": ["@sy install"],
+
+	"sy": "@php protected/vendor/bin/sy"
+}
+```
+
+`composer install-plugin <name>` becomes `composer require sy/bootstrap-<name>`, and `composer db <task>` becomes `composer sy db <task>`. A project that still wires `post-package-install`/`post-package-update` to `Plugin::*` must replace those two hooks first: the `^2` constraints exclude `3.0`, so the break never arrives through an ordinary `composer update`. The full table is in the [sy/project](https://github.com/syframework/project) README.
+
 ## Documentation
 
 - [Form](https://github.com/syframework/bootstrap/wiki/Form) — form components and submission flow

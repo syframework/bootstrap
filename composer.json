@@ -41,6 +41,6 @@
 		}
 	},
 	"scripts": {
-		"test": "phpunit --bootstrap tests/conf.php --coverage-text --coverage-filter src tests"
+		"test": "XDEBUG_MODE=coverage phpunit --bootstrap tests/conf.php --coverage-text --coverage-filter src tests"
 	}
 }

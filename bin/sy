@@ -17,12 +17,22 @@
  *
  * The single seam: tests override $GLOBALS['sy_run'] to capture commands
  * instead of executing them.
+ *
+ * A $tty command inherits our descriptors instead of being run through
+ * passthru(), which always pipes the child stdout. genini asks its questions
+ * with readline(), and readline() drops the prompt when stdout is not a
+ * terminal: the questions never reach the screen while stdin still waits for
+ * an answer, so the install looks frozen right after the banner.
  */
 function sy_exec(string $command, bool $tty = false): int {
 	if (isset($GLOBALS['sy_run'])) return (int) ($GLOBALS['sy_run'])($command, $tty);
 	if (!empty($GLOBALS['sy_dry_run'])) {
 		sy_out('  + ' . $command);
 		return 0;
+	}
+	if ($tty and defined('STDIN') and defined('STDOUT') and defined('STDERR')) {
+		$process = proc_open($command, [STDIN, STDOUT, STDERR], $pipes);
+		return is_resource($process) ? (int) proc_close($process) : 1;
 	}
 	passthru($command, $code);
 	return (int) $code;

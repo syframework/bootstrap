@@ -188,6 +188,27 @@ class ConsoleTest extends TestCase {
 		$this->assertFalse($calls[1][1]);
 	}
 
+	public function testExecGivesTheChildOurDescriptorsWhenTheTerminalIsRequired() {
+		// passthru() pipes the child stdout, so readline() in genini drops every
+		// prompt while stdin still waits for the answer: the file descriptor
+		// must be the same before and after the call.
+		$probe = $this->dir . '/descriptor.txt';
+		$child = escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg(
+			'$s = fstat(STDOUT); file_put_contents(' . var_export($probe, true) . ', $s["dev"] . ":" . $s["ino"]);'
+		);
+		$parent = fstat(STDOUT);
+
+		$this->assertSame(0, \sy_exec($child, true));
+		$this->assertSame($parent['dev'] . ':' . $parent['ino'], file_get_contents($probe));
+	}
+
+	public function testExecReturnsTheExitCodeOfTheCommand() {
+		$this->assertSame(0, \sy_exec('exit 0'));
+		$this->assertSame(3, \sy_exec('exit 3'));
+		$this->assertSame(0, \sy_exec('exit 0', true));
+		$this->assertSame(4, \sy_exec('exit 4', true));
+	}
+
 	public function testInstallIsIdempotent() {
 		$this->writeJson('composer.json', [
 			'config' => ['vendor-dir' => 'vendor'],

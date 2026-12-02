@@ -172,10 +172,13 @@ function sy_scss_mtime(string $pluginDir): int {
 
 /** Is a plugin SCSS file newer than the compiled CSS? */
 function sy_needs_build(string $vendor, string $cssFile): bool {
+	// The project always ships protected/scss/app.scss, and the build also
+	// compiles the core scss: without the compiled file the page links a 404,
+	// whatever the plugin set is.
+	if (!is_file($cssFile)) return true;
 	foreach (sy_plugins($vendor) as $dir) {
 		$scss = sy_scss_mtime($dir);
 		if ($scss === 0) continue;
-		if (!is_file($cssFile)) return true;
 		if ($scss > (int) filemtime($cssFile)) return true;
 	}
 	return false;
@@ -218,6 +221,126 @@ function sy_conf(string $root, array $config): string {
 /** Is the project configured? database.ini is the sentinel. */
 function sy_configured(string $root, array $config): bool {
 	return is_file(sy_conf($root, $config));
+}
+
+/** Writable directories declared by the project (extra.sy.writable). */
+function sy_writable(array $config): array {
+	$dirs = $config['writable'] ?? [];
+	return is_array($dirs) ? $dirs : [];
+}
+
+/**
+ * Value of a project constant.
+ *
+ * LOG_DIR and UPLOAD_DIR live in protected/conf/conf.php, where the application
+ * reads them: asking the project instead of copying the paths into composer.json
+ * keeps one source of truth, and a project that moves a directory keeps working.
+ *
+ * The lookup runs in a child PHP process: the project config is not this tool's
+ * code, and its own warnings (database.ini before the first provision) must not
+ * land in the installer output.
+ */
+function sy_constant(string $root, string $name): ?string {
+	$file = $root . '/protected/conf/conf.php';
+	if (!preg_match('/^[A-Z_][A-Z0-9_]*$/', $name) or !is_file($file)) return null;
+
+	$code    = 'require ' . var_export($file, true) . ';'
+		. ' echo defined(' . var_export($name, true) . ') ? constant(' . var_export($name, true) . ') : "";';
+	$command = escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg($code);
+	$process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+	if (!is_resource($process)) return null;
+
+	$value = trim((string) stream_get_contents($pipes[1]));
+	fclose($pipes[1]);
+	proc_close($process);
+
+	return $value === '' ? null : $value;
+}
+
+/** Lexical normalisation: drop the empty, `.` and `..` segments of an absolute path. */
+function sy_normalize(string $path): string {
+	$parts = [];
+	foreach (explode('/', $path) as $part) {
+		if ($part === '' or $part === '.') continue;
+		if ($part === '..') {
+			array_pop($parts);
+			continue;
+		}
+		$parts[] = $part;
+	}
+	return '/' . implode('/', $parts);
+}
+
+/**
+ * Resolve one extra.sy.writable entry.
+ *
+ * `protected/log` is a project path; `@UPLOAD_DIR` is a project constant, read
+ * from protected/conf/conf.php. Both must land inside the project: a path
+ * outside it belongs to the server administrator, not to the installer.
+ *
+ * @return array{path: string, label: string}|null
+ */
+function sy_writable_entry(string $root, $entry): ?array {
+	$entry = trim((string) $entry);
+	if ($entry === '') return null;
+
+	if (str_starts_with($entry, '@')) {
+		$value = sy_constant($root, substr($entry, 1));
+		if ($value === null) return null;
+		$path = sy_normalize($value);
+	} else {
+		$relative = trim($entry, '/');
+		if ($relative === '' or in_array('..', explode('/', $relative), true)) return null;
+		$path = sy_normalize($root . '/' . $relative);
+	}
+
+	$prefix = rtrim($root, '/') . '/';
+	if (!str_starts_with($path, $prefix)) return null;
+
+	return ['path' => $path, 'label' => substr($path, strlen($prefix))];
+}
+
+/**
+ * Create the runtime directories the web server writes into.
+ *
+ * The installer runs as the developer, PHP-FPM as www-data: a directory
+ * created under the developer umask is 0755, so the application cannot create
+ * its log file inside it, and the first write floods the page with
+ * "mkdir(): Permission denied" followed by "Cannot modify header information".
+ * The mode is set on the declared directory only — the recursive
+ * `chmod -R a+w .` of the old install-project script opened
+ * protected/conf/*.ini to the world as well.
+ *
+ * @return string[] One report line per directory created or repaired
+ */
+function sy_writable_run(string $root, array $config): array {
+	$lines = [];
+	foreach (sy_writable($config) as $entry) {
+		$dir = sy_writable_entry($root, $entry);
+		if ($dir === null) continue;
+		$path = $dir['path'];
+		// A symlink belongs to whoever created it: chmod() would travel through
+		// the link and change a mode outside the project.
+		if (is_link($path)) continue;
+		$name   = $dir['label'];
+		$exists = is_dir($path);
+		if ($exists and (fileperms($path) & 0777) === 0777) continue;
+
+		if (!empty($GLOBALS['sy_dry_run'])) {
+			sy_out('  + mkdir -p ' . $path . ' && chmod 0777 ' . $path);
+			continue;
+		}
+		if (!$exists and !@mkdir($path, 0777, true) and !is_dir($path)) {
+			$lines[] = 'warning: cannot create ' . $name;
+			continue;
+		}
+		if (!@chmod($path, 0777)) {
+			$lines[] = 'warning: cannot open ' . $name . ' to the web server (not owned by the current user)';
+			continue;
+		}
+		$lines[] = 'writable: ' . $name;
+	}
+	return $lines;
 }
 
 /**
@@ -343,6 +466,20 @@ function sy_doctor(string $root, string $vendor, array $config): array {
 		}
 	}
 
+	foreach (sy_writable($config) as $entry) {
+		$dir = sy_writable_entry($root, $entry);
+		if ($dir === null or is_link($dir['path'])) continue;
+		$path = $dir['path'];
+		$name = $dir['label'];
+		if (!is_dir($path)) {
+			$lines[] = 'warning: ' . $name . ' missing (created on the next install)';
+		} elseif ((fileperms($path) & 0777) !== 0777) {
+			$lines[] = 'warning: ' . $name . ' is not writable by the web server (run sy install)';
+		} else {
+			$lines[] = 'ok: ' . $name;
+		}
+	}
+
 	if (is_file($css) and sy_needs_build($vendor, $css)) {
 		$lines[] = 'warning: a plugin SCSS file is newer than assets/css/app.css (run sy build)';
 	}
@@ -361,6 +498,8 @@ function sy_install(string $root, array $options = []): int {
 	$vendor = sy_vendor($root);
 
 	if (!empty($options['dry-run'])) $GLOBALS['sy_dry_run'] = true;
+
+	foreach (sy_writable_run($root, $config) as $line) sy_out($line);
 
 	if (sy_ini_missing($root, $config) !== []) {
 		if (sy_provision($root, $vendor, $config) !== 0) return 1;
@@ -385,9 +524,9 @@ function sy_usage(): void {
 sy — project installer
 
   sy install            Idempotent: generate the missing INI files, run
-                        extra.sy.install, synchronise the plugin files,
-                        build when stale, migrate when the project is
-                        configured.
+                        extra.sy.install, open the writable directories,
+                        synchronise the plugin files, build when stale,
+                        migrate when the project is configured.
 
 Modifiers, positional so that Composer forwards them, valid on every verb:
   dry-run               print the commands instead of running them
@@ -412,6 +551,10 @@ Configuration lives in composer.json, under extra.sy:
   build    shell command compiling the project assets
   ini      { name: { file, input } }, generated by genini when missing
   install  shell commands run once, after the INI generation
+  writable project directories created 0777 by install: the ones the web
+           server writes into. A literal path, or @CONSTANT read from
+           protected/conf/conf.php (@LOG_DIR, @UPLOAD_DIR). Never the whole
+           tree.
 
 TXT;
 }

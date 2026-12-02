@@ -123,7 +123,17 @@ class ConsoleTest extends TestCase {
 
 	public function testNeedsBuildIgnoresPluginsWithoutScss() {
 		mkdir($this->dir . '/vendor/sy/bootstrap-message', 0777, true);
+		$this->write('assets/css/app.css', 'compiled');
+
 		$this->assertFalse(\sy_needs_build($this->dir . '/vendor', $this->dir . '/assets/css/app.css'));
+	}
+
+	public function testNeedsBuildCreatesTheCompiledCssOfAPluginlessProject() {
+		// The skeleton ships protected/scss/app.scss: a project with no plugin
+		// still links assets/css/app.css, so a missing file always builds.
+		mkdir($this->dir . '/vendor/sy', 0777, true);
+
+		$this->assertTrue(\sy_needs_build($this->dir . '/vendor', $this->dir . '/assets/css/app.css'));
 	}
 
 	public function testDbCommandsCoverCoreAndEveryPluginSchema() {
@@ -169,6 +179,78 @@ class ConsoleTest extends TestCase {
 		$this->assertSame(['partners'], array_keys(\sy_ini_missing($this->dir, $config)));
 	}
 
+	public function testWritableDirectoriesAreCreatedAndOpenedToTheWebServer() {
+		// The developer runs the installer, PHP-FPM runs as www-data: a
+		// directory created under the developer umask stays 0755, the log file
+		// cannot be created inside it, and the first write floods the page with
+		// "mkdir(): Permission denied" and its "headers already sent" cascade.
+		$config = ['writable' => ['protected/log', 'upload']];
+
+		$this->assertSame(['writable: protected/log', 'writable: upload'], \sy_writable_run($this->dir, $config));
+		$this->assertSame(0777, fileperms($this->dir . '/protected/log') & 0777);
+		$this->assertSame(0777, fileperms($this->dir . '/upload') & 0777);
+
+		// Idempotent: a directory already opened is not reported again.
+		$this->assertSame([], \sy_writable_run($this->dir, $config));
+	}
+
+	public function testWritableDirectoriesAreRepairedWhenTheyAlreadyExist() {
+		mkdir($this->dir . '/protected/log', 0755, true);
+
+		$this->assertSame(['writable: protected/log'], \sy_writable_run($this->dir, ['writable' => ['protected/log']]));
+		$this->assertSame(0777, fileperms($this->dir . '/protected/log') & 0777);
+	}
+
+	public function testWritableResolvesTheConstantTheProjectDeclares() {
+		// UPLOAD_DIR is the project's, not composer.json's: recopying the path
+		// here would drift the day the project moves its uploads.
+		$this->write('protected/conf/conf.php', "<?php\ndefine('UPLOAD_DIR', __DIR__ . '/../../upload');\n");
+
+		$this->assertSame(['writable: upload'], \sy_writable_run($this->dir, ['writable' => ['@UPLOAD_DIR']]));
+		$this->assertSame(0777, fileperms($this->dir . '/upload') & 0777);
+	}
+
+	public function testWritableSkipsAConstantTheProjectDoesNotDeclare() {
+		$this->write('protected/conf/conf.php', "<?php\ndefine('PROJECT', 'Project');\n");
+
+		$this->assertSame([], \sy_writable_run($this->dir, ['writable' => ['@UPLOAD_DIR']]));
+		$this->assertDirectoryDoesNotExist($this->dir . '/upload');
+	}
+
+	public function testWritableIgnoresAConstantPointingOutsideTheProject() {
+		$outside = sys_get_temp_dir() . '/sy-upload-' . getmypid() . '-' . uniqid();
+		$this->write('protected/conf/conf.php', "<?php\ndefine('UPLOAD_DIR', " . var_export($outside, true) . ");\n");
+
+		$this->assertSame([], \sy_writable_run($this->dir, ['writable' => ['@UPLOAD_DIR']]));
+		$this->assertDirectoryDoesNotExist($outside);
+	}
+
+	public function testWritableLeavesASymlinkedDirectoryAlone() {
+		mkdir($this->dir . '/shared', 0755, true);
+		symlink($this->dir . '/shared', $this->dir . '/upload');
+
+		$this->assertSame([], \sy_writable_run($this->dir, ['writable' => ['upload']]));
+		$this->assertSame(0755, fileperms($this->dir . '/shared') & 0777);
+	}
+
+	public function testWritableRefusesAPathOutsideTheProject() {
+		$this->assertSame([], \sy_writable_run($this->dir, ['writable' => ['../escaped', '', '/']]));
+		$this->assertDirectoryDoesNotExist(dirname($this->dir) . '/escaped');
+	}
+
+	public function testWritableDryRunPrintsInsteadOfCreating() {
+		unset($GLOBALS['sy_quiet']);
+		$GLOBALS['sy_dry_run'] = true;
+
+		ob_start();
+		$lines = \sy_writable_run($this->dir, ['writable' => ['protected/log']]);
+		$out   = ob_get_clean();
+
+		$this->assertSame([], $lines);
+		$this->assertStringContainsString('chmod 0777 ' . $this->dir . '/protected/log', $out);
+		$this->assertDirectoryDoesNotExist($this->dir . '/protected/log');
+	}
+
 	public function testProvisionRunsGeniniWithATtyThenTheInstallSteps() {
 		$calls = [];
 		$GLOBALS['sy_run'] = function ($command, $tty) use (&$calls) {
@@ -212,7 +294,7 @@ class ConsoleTest extends TestCase {
 	public function testInstallIsIdempotent() {
 		$this->writeJson('composer.json', [
 			'config' => ['vendor-dir' => 'vendor'],
-			'extra'  => ['sy' => ['build' => 'gulp build']],
+			'extra'  => ['sy' => ['build' => 'gulp build', 'writable' => ['protected/log']]],
 		]);
 		$this->write('protected/conf/database.ini', "host=localhost\n");
 		$this->write('vendor/sy/bootstrap-wysiwyg/assets/js/wysiwyg.js', 'engine');
@@ -226,6 +308,7 @@ class ConsoleTest extends TestCase {
 		};
 
 		$this->assertSame(0, \sy_install($this->dir));
+		$this->assertSame(0777, fileperms($this->dir . '/protected/log') & 0777);
 		$first = $commands;
 		$commands = [];
 
@@ -235,6 +318,25 @@ class ConsoleTest extends TestCase {
 		$this->assertSame([], array_values(array_filter($commands, fn ($c) => str_contains($c, 'gulp'))));
 		$this->assertCount(2, $first);
 		$this->assertCount(2, $commands);
+	}
+
+	public function testDoctorWarnsWhenAWritableDirectoryIsNotOpened() {
+		$this->write('vendor/sy/bootstrap-wysiwyg/assets/js/wysiwyg.js', 'engine');
+		$this->write('assets/js/wysiwyg.js', 'engine');
+		$this->write('assets/css/app.css', 'compiled');
+		mkdir($this->dir . '/protected/log', 0755, true);
+
+		$report = \sy_doctor($this->dir, $this->dir . '/vendor', ['writable' => ['protected/log', 'upload']]);
+		$out    = implode("\n", $report['lines']);
+
+		$this->assertStringContainsString('warning: protected/log is not writable by the web server (run sy install)', $out);
+		$this->assertStringContainsString('warning: upload missing (created on the next install)', $out);
+		// Repaired by the next install, like a missing INI file: not a failure.
+		$this->assertTrue($report['ok']);
+
+		\sy_writable_run($this->dir, ['writable' => ['protected/log', 'upload']]);
+		$report = \sy_doctor($this->dir, $this->dir . '/vendor', ['writable' => ['protected/log', 'upload']]);
+		$this->assertStringContainsString('ok: protected/log', implode("\n", $report['lines']));
 	}
 
 	public function testDoctorFailsWhenAPluginAssetIsMissing() {
@@ -297,7 +399,10 @@ class ConsoleTest extends TestCase {
 	 * a configuration file so the project counts as configured.
 	 */
 	private function project(): void {
-		$this->writeJson('composer.json', ['config' => ['vendor-dir' => 'protected/vendor']]);
+		$this->writeJson('composer.json', [
+			'config' => ['vendor-dir' => 'protected/vendor'],
+			'extra'  => ['sy' => ['build' => 'gulp build']],
+		]);
 		mkdir($this->dir . '/protected/vendor/bin', 0777, true);
 		mkdir($this->dir . '/protected/vendor/sy/bootstrap-article/sql', 0777, true);
 		mkdir($this->dir . '/protected/sql', 0777, true);

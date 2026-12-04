@@ -128,12 +128,67 @@ class ConsoleTest extends TestCase {
 		$this->assertFalse(\sy_needs_build($this->dir . '/vendor', $this->dir . '/assets/css/app.css'));
 	}
 
+	public function testInstallRebuildsWhenComposerChangedTheDependencySet() {
+		$this->writeJson('composer.json', [
+			'config' => ['vendor-dir' => 'vendor'],
+			'extra'  => ['sy' => ['build' => 'gulp build']],
+		]);
+		$this->write('vendor/composer/installed.json', '[]');
+		touch($this->dir . '/vendor/composer/installed.json', time() - 7200);
+		$this->write('assets/css/app.css', 'compiled');
+		touch($this->dir . '/assets/css/app.css', time() - 3600);
+
+		$commands = [];
+		$GLOBALS['sy_run'] = function ($command, $tty) use (&$commands) {
+			$commands[] = $command;
+			return 0;
+		};
+
+		// composer require: the new dependency set is newer than the build.
+		touch($this->dir . '/vendor/composer/installed.json', time());
+		$this->assertSame(0, \sy_install($this->dir));
+		$this->assertCount(1, array_values(array_filter($commands, fn ($c) => str_contains($c, 'gulp'))));
+	}
+
 	public function testNeedsBuildCreatesTheCompiledCssOfAPluginlessProject() {
 		// The skeleton ships protected/scss/app.scss: a project with no plugin
 		// still links assets/css/app.css, so a missing file always builds.
 		mkdir($this->dir . '/vendor/sy', 0777, true);
 
 		$this->assertTrue(\sy_needs_build($this->dir . '/vendor', $this->dir . '/assets/css/app.css'));
+	}
+
+	public function testNeedsBuildFollowsTheDependencySetComposerWrote() {
+		// A dist archive carries the dates of its entries: a package installed
+		// after the last build can look older than the compiled CSS, so the
+		// SCSS timestamps alone skip the rebuild and the plugin styles are
+		// never compiled. installed.json is the set the build must reflect.
+		$css  = $this->dir . '/assets/css/app.css';
+		$this->write('vendor/sy/bootstrap-article/scss/article.scss', 'body{}');
+		touch($this->dir . '/vendor/sy/bootstrap-article/scss/article.scss', time() - 7200);
+		$this->write('vendor/composer/installed.json', '[]');
+		touch($this->dir . '/vendor/composer/installed.json', time() - 7200);
+		$this->write('assets/css/app.css', 'compiled');
+		touch($css, time() - 3600);
+
+		$this->assertFalse(\sy_needs_build($this->dir . '/vendor', $css));
+
+		// composer require: the dependency set is newer than the last build.
+		touch($this->dir . '/vendor/composer/installed.json', time());
+		$this->assertTrue(\sy_needs_build($this->dir . '/vendor', $css));
+	}
+
+	public function testNeedsBuildCoversTheCoreScss() {
+		// The build compiles vendor/sy/bootstrap/scss too, yet "bootstrap" is
+		// not a plugin: the "bootstrap-*" convention excludes it, so it needs
+		// its own scan or an update of the core package is never compiled.
+		$css = $this->dir . '/assets/css/app.css';
+		$this->write('assets/css/app.css', 'compiled');
+		$this->assertFalse(\sy_needs_build($this->dir . '/vendor', $css));
+
+		$this->write('vendor/sy/bootstrap/scss/toolbar.scss', '#toolbar{}');
+		touch($this->dir . '/vendor/sy/bootstrap/scss/toolbar.scss', time() + 3600);
+		$this->assertTrue(\sy_needs_build($this->dir . '/vendor', $css));
 	}
 
 	public function testDbCommandsCoverCoreAndEveryPluginSchema() {
@@ -359,6 +414,32 @@ class ConsoleTest extends TestCase {
 		$report = \sy_doctor($this->dir, $this->dir . '/vendor', []);
 		$this->assertFalse($report['ok']);
 		$this->assertStringContainsString('missing: assets/css/app.css', implode("\n", $report['lines']));
+	}
+
+	public function testDoctorWarnsWhenTheCompiledCssIsStale() {
+		$this->write('vendor/sy/bootstrap-wysiwyg/assets/js/wysiwyg.js', 'engine');
+		$this->write('assets/js/wysiwyg.js', 'engine');
+		$this->write('assets/css/app.css', 'compiled');
+		touch($this->dir . '/assets/css/app.css', time() - 3600);
+
+		// Installed after the build, with the older dates of its dist archive:
+		// the timestamps look fine, the styles are not in the compiled CSS.
+		$this->write('vendor/sy/bootstrap-article/scss/article.scss', 'body{}');
+		touch($this->dir . '/vendor/sy/bootstrap-article/scss/article.scss', time() - 7200);
+		$this->write('vendor/composer/installed.json', '[]');
+		touch($this->dir . '/vendor/composer/installed.json', time());
+
+		$report = \sy_doctor($this->dir, $this->dir . '/vendor', []);
+		$this->assertStringContainsString(
+			'warning: assets/css/app.css is older than a plugin SCSS or an installed package (run sy build)',
+			implode("\n", $report['lines'])
+		);
+		// The next install fixes it: a warning, not a failure.
+		$this->assertTrue($report['ok']);
+
+		touch($this->dir . '/assets/css/app.css', time());
+		$report = \sy_doctor($this->dir, $this->dir . '/vendor', []);
+		$this->assertStringNotContainsString('warning: assets/css/app.css', implode("\n", $report['lines']));
 	}
 
 	public function testUnknownOptionIsRejected() {

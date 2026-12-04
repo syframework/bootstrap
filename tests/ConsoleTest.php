@@ -346,6 +346,46 @@ class ConsoleTest extends TestCase {
 		$this->assertSame(4, \sy_exec('exit 4', true));
 	}
 
+	public function testInstallWarnsWhenTheBuildFails() {
+		// A stopped Docker or a broken npm must not block the install: the
+		// migrations still run, and the next install retries the build.
+		$this->writeJson('composer.json', [
+			'config' => ['vendor-dir' => 'vendor'],
+			'extra'  => ['sy' => ['build' => 'gulp build']],
+		]);
+		$this->write('protected/conf/database.ini', "host=localhost\n");
+
+		$commands = [];
+		$GLOBALS['sy_run'] = function ($command, $tty) use (&$commands) {
+			$commands[] = $command;
+			return strpos($command, 'gulp') !== false ? 1 : 0;
+		};
+		unset($GLOBALS['sy_quiet']);
+
+		ob_start();
+		$code = \sy_install($this->dir);
+		$out  = ob_get_clean();
+
+		$this->assertSame(0, $code);
+		$this->assertStringContainsString(
+			'warning: build failed, assets/css/app.css unchanged (run sy build)',
+			$out
+		);
+		// repair then migrate: the schema is not hostage of the asset build.
+		$this->assertCount(2, array_values(array_filter($commands, fn ($c) => strpos($c, 'flyway') !== false)));
+	}
+
+	public function testExplicitBuildStillReturnsTheFailure() {
+		$this->project();
+		$GLOBALS['sy_run'] = function ($command, $tty) {
+			return 1;
+		};
+
+		// The verb is explicit: the caller asked for a build, so it gets the
+		// failure, where sy install only warns.
+		$this->assertSame(1, \sy_main(['sy', 'build']));
+	}
+
 	public function testInstallIsIdempotent() {
 		$this->writeJson('composer.json', [
 			'config' => ['vendor-dir' => 'vendor'],

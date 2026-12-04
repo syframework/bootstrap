@@ -153,11 +153,16 @@ function sy_sync(string $root, string $vendor, bool $templates = true): array {
 	return $lines;
 }
 
-/** Newest mtime of the SCSS files a plugin ships (0 when none). */
-function sy_scss_mtime(string $pluginDir): int {
+/**
+ * Newest mtime of the SCSS files a package ships (0 when none).
+ *
+ * The core package is scanned like a plugin: the build reads
+ * vendor/sy/bootstrap/scss as well as vendor/sy/bootstrap-<name>/scss.
+ */
+function sy_scss_mtime(string $packageDir): int {
 	$newest = 0;
 	foreach (['scss', 'templates'] as $sub) {
-		$directory = $pluginDir . '/' . $sub;
+		$directory = $packageDir . '/' . $sub;
 		if (!is_dir($directory)) continue;
 		$iterator = new RecursiveIteratorIterator(
 			new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS)
@@ -170,17 +175,34 @@ function sy_scss_mtime(string $pluginDir): int {
 	return $newest;
 }
 
-/** Is a plugin SCSS file newer than the compiled CSS? */
+/**
+ * Is the compiled CSS older than what it is built from?
+ *
+ * The SCSS timestamps alone cannot answer: Composer restores the dates stored
+ * in a dist archive, so a package installed after the last build can look
+ * older than assets/css/app.css and the rebuild is skipped, silently, even
+ * though the plugin styles were never compiled. vendor/composer/installed.json
+ * is written by Composer on every install, update and require: it is the
+ * dependency set the build must reflect, whatever dates the archive carries.
+ */
 function sy_needs_build(string $vendor, string $cssFile): bool {
 	// The project always ships protected/scss/app.scss, and the build also
 	// compiles the core scss: without the compiled file the page links a 404,
 	// whatever the plugin set is.
 	if (!is_file($cssFile)) return true;
-	foreach (sy_plugins($vendor) as $dir) {
-		$scss = sy_scss_mtime($dir);
-		if ($scss === 0) continue;
-		if ($scss > (int) filemtime($cssFile)) return true;
+
+	$compiled  = (int) filemtime($cssFile);
+	$installed = $vendor . '/composer/installed.json';
+	if (is_file($installed) and (int) filemtime($installed) > $compiled) return true;
+
+	// The core package is not a plugin ("bootstrap-*" excludes it), but its
+	// scss is compiled too, so an update of sy/bootstrap must rebuild as well.
+	$packages = [$vendor . '/sy/bootstrap'];
+	foreach (sy_plugins($vendor) as $dir) $packages[] = $dir;
+	foreach ($packages as $dir) {
+		if (sy_scss_mtime($dir) > $compiled) return true;
 	}
+
 	return false;
 }
 
@@ -481,7 +503,7 @@ function sy_doctor(string $root, string $vendor, array $config): array {
 	}
 
 	if (is_file($css) and sy_needs_build($vendor, $css)) {
-		$lines[] = 'warning: a plugin SCSS file is newer than assets/css/app.css (run sy build)';
+		$lines[] = 'warning: assets/css/app.css is older than a plugin SCSS or an installed package (run sy build)';
 	}
 
 	return ['lines' => $lines, 'ok' => $ok];

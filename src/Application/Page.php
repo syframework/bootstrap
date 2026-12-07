@@ -29,6 +29,13 @@ abstract class Page extends \Sy\Component\Html\Page {
 	private $contentVars;
 
 	/**
+	 * Guard against a 404 page that would raise a 404 itself.
+	 *
+	 * @var bool
+	 */
+	private static $notFoundRendering = false;
+
+	/**
 	 * Method called before init
 	 */
 	abstract protected function preInit();
@@ -65,7 +72,23 @@ abstract class Page extends \Sy\Component\Html\Page {
 		try {
 			return parent::render();
 		} catch (\Sy\Bootstrap\Application\Page\NotFoundException $e) {
-			$this->copy('404');
+			// A component mounted during the render pass (draft article,
+			// unpublished content...) raises the exception after body() has
+			// built its vars: $this is half rendered and its mount callbacks
+			// would run a second time, so the 404 page is rendered from a
+			// fresh instance instead of reusing this one.
+			if (self::$notFoundRendering) throw $e;
+
+			// The requested page already filled the head data (title, og:*,
+			// canonical...) before failing: the 404 page must not inherit it.
+			HeadData::reset();
+
+			self::$notFoundRendering = true;
+			try {
+				return (string) new static('404');
+			} finally {
+				self::$notFoundRendering = false;
+			}
 		}
 	}
 
@@ -195,16 +218,6 @@ abstract class Page extends \Sy\Component\Html\Page {
 		$_GET[CONTROLLER_TRIGGER] = 'page';
 		$_GET[ACTION_TRIGGER] = $name;
 
-		// Rel canonical
-		if (empty(HeadData::getCanonical())) {
-			$get = $_GET;
-			unset($get[CONTROLLER_TRIGGER]);
-			unset($get[ACTION_TRIGGER]);
-			unset($get['sy_language']);
-			$url = PROJECT_URL . Url::build('page', $name, $get);
-			HeadData::setCanonical($url);
-		}
-
 		// Detect language
 		$service = \Project\Service\Container::getInstance();
 		$lang = $service->lang->getLang();
@@ -215,6 +228,10 @@ abstract class Page extends \Sy\Component\Html\Page {
 
 		// No page found
 		if (empty($page)) $name = '404';
+
+		// Rel canonical
+		$url = $this->canonicalUrl($name);
+		if (!is_null($url)) HeadData::setCanonical($url);
 
 		// Layout file
 		$layoutName = empty($this->layout) ? $name : $this->layout;
@@ -322,6 +339,26 @@ abstract class Page extends \Sy\Component\Html\Page {
 		$body->addJsCode($js, ['position' => WebComponent::JS_TOP]);
 
 		return $body;
+	}
+
+	/**
+	 * Return the canonical url of the page
+	 *
+	 * An error page is not a resource: it must not declare a canonical, so the
+	 * url of the failed page and its query string cannot leak into the head
+	 * (setCanonical also feeds the og:url meta).
+	 *
+	 * @param string $name Page id
+	 * @return string|null Null when the page must not declare a canonical
+	 */
+	protected function canonicalUrl($name) {
+		if ($name === '404') return null;
+		if (!empty(HeadData::getCanonical())) return null;
+		$get = $_GET;
+		unset($get[CONTROLLER_TRIGGER]);
+		unset($get[ACTION_TRIGGER]);
+		unset($get['sy_language']);
+		return PROJECT_URL . Url::build('page', $name, $get);
 	}
 
 }

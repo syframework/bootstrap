@@ -218,16 +218,6 @@ abstract class Page extends \Sy\Component\Html\Page {
 		$_GET[CONTROLLER_TRIGGER] = 'page';
 		$_GET[ACTION_TRIGGER] = $name;
 
-		// Rel canonical
-		if (empty(HeadData::getCanonical())) {
-			$get = $_GET;
-			unset($get[CONTROLLER_TRIGGER]);
-			unset($get[ACTION_TRIGGER]);
-			unset($get['sy_language']);
-			$url = PROJECT_URL . Url::build('page', $name, $get);
-			HeadData::setCanonical($url);
-		}
-
 		// Detect language
 		$service = \Project\Service\Container::getInstance();
 		$lang = $service->lang->getLang();
@@ -238,6 +228,19 @@ abstract class Page extends \Sy\Component\Html\Page {
 
 		// No page found
 		if (empty($page)) $name = '404';
+
+		// Rel canonical
+		// An error page is not a resource: it must not declare a canonical, so
+		// the url of the failed page and its query string cannot leak into the
+		// head (setCanonical also feeds the og:url meta).
+		if ($name !== '404' and empty(HeadData::getCanonical())) {
+			$get = $_GET;
+			unset($get[CONTROLLER_TRIGGER]);
+			unset($get[ACTION_TRIGGER]);
+			unset($get['sy_language']);
+			$url = PROJECT_URL . Url::build('page', $name, $get);
+			HeadData::setCanonical($url);
+		}
 
 		// Layout file
 		$layoutName = empty($this->layout) ? $name : $this->layout;

@@ -29,6 +29,13 @@ abstract class Page extends \Sy\Component\Html\Page {
 	private $contentVars;
 
 	/**
+	 * Guard against a 404 page that would raise a 404 itself.
+	 *
+	 * @var bool
+	 */
+	private static $notFoundRendering = false;
+
+	/**
 	 * Method called before init
 	 */
 	abstract protected function preInit();
@@ -65,7 +72,23 @@ abstract class Page extends \Sy\Component\Html\Page {
 		try {
 			return parent::render();
 		} catch (\Sy\Bootstrap\Application\Page\NotFoundException $e) {
-			$this->copy('404');
+			// A component mounted during the render pass (draft article,
+			// unpublished content...) raises the exception after body() has
+			// built its vars: $this is half rendered and its mount callbacks
+			// would run a second time, so the 404 page is rendered from a
+			// fresh instance instead of reusing this one.
+			if (self::$notFoundRendering) throw $e;
+
+			// The requested page already filled the head data (title, og:*,
+			// canonical...) before failing: the 404 page must not inherit it.
+			HeadData::reset();
+
+			self::$notFoundRendering = true;
+			try {
+				return (string) new static('404');
+			} finally {
+				self::$notFoundRendering = false;
+			}
 		}
 	}
 

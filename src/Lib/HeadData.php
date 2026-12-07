@@ -89,4 +89,22 @@ class HeadData {
 		return self::$jsonLd;
 	}
 
+	/**
+	 * Reset all the head data to their default value
+	 *
+	 * Needed when a page falls back to the 404 page: the data collected while
+	 * rendering the requested page (title, meta, canonical...) must not leak
+	 * into the error page.
+	 */
+	public static function reset() {
+		self::$title = '';
+		self::$description = '';
+		self::$canonical = '';
+		self::$base = [];
+		self::$meta = [];
+		self::$htmlAttributes = [];
+		self::$bodyAttributes = [];
+		self::$jsonLd = [];
+	}
+
 }

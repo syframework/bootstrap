@@ -230,17 +230,8 @@ abstract class Page extends \Sy\Component\Html\Page {
 		if (empty($page)) $name = '404';
 
 		// Rel canonical
-		// An error page is not a resource: it must not declare a canonical, so
-		// the url of the failed page and its query string cannot leak into the
-		// head (setCanonical also feeds the og:url meta).
-		if ($name !== '404' and empty(HeadData::getCanonical())) {
-			$get = $_GET;
-			unset($get[CONTROLLER_TRIGGER]);
-			unset($get[ACTION_TRIGGER]);
-			unset($get['sy_language']);
-			$url = PROJECT_URL . Url::build('page', $name, $get);
-			HeadData::setCanonical($url);
-		}
+		$url = $this->canonicalUrl($name);
+		if (!is_null($url)) HeadData::setCanonical($url);
 
 		// Layout file
 		$layoutName = empty($this->layout) ? $name : $this->layout;
@@ -348,6 +339,26 @@ abstract class Page extends \Sy\Component\Html\Page {
 		$body->addJsCode($js, ['position' => WebComponent::JS_TOP]);
 
 		return $body;
+	}
+
+	/**
+	 * Return the canonical url of the page
+	 *
+	 * An error page is not a resource: it must not declare a canonical, so the
+	 * url of the failed page and its query string cannot leak into the head
+	 * (setCanonical also feeds the og:url meta).
+	 *
+	 * @param string $name Page id
+	 * @return string|null Null when the page must not declare a canonical
+	 */
+	protected function canonicalUrl($name) {
+		if ($name === '404') return null;
+		if (!empty(HeadData::getCanonical())) return null;
+		$get = $_GET;
+		unset($get[CONTROLLER_TRIGGER]);
+		unset($get[ACTION_TRIGGER]);
+		unset($get['sy_language']);
+		return PROJECT_URL . Url::build('page', $name, $get);
 	}
 
 }

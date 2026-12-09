@@ -176,14 +176,12 @@ function sy_scss_mtime(string $packageDir): int {
 }
 
 /**
- * Is the compiled CSS older than what it is built from?
+ * Is the compiled CSS older than the SCSS it is built from?
  *
- * The SCSS timestamps alone cannot answer: Composer restores the dates stored
- * in a dist archive, so a package installed after the last build can look
- * older than assets/css/app.css and the rebuild is skipped, silently, even
- * though the plugin styles were never compiled. vendor/composer/installed.json
- * is written by Composer on every install, update and require: it is the
- * dependency set the build must reflect, whatever dates the archive carries.
+ * `sy install` no longer asks: it builds on every pass, because Composer
+ * restores the dates stored in a dist archive, so a package installed after
+ * the last build can look older than assets/css/app.css. The comparison only
+ * serves `sy doctor`, which reports a stale file instead of running Docker.
  */
 function sy_needs_build(string $vendor, string $cssFile): bool {
 	// The project always ships protected/scss/app.scss, and the build also
@@ -191,12 +189,10 @@ function sy_needs_build(string $vendor, string $cssFile): bool {
 	// whatever the plugin set is.
 	if (!is_file($cssFile)) return true;
 
-	$compiled  = (int) filemtime($cssFile);
-	$installed = $vendor . '/composer/installed.json';
-	if (is_file($installed) and (int) filemtime($installed) > $compiled) return true;
+	$compiled = (int) filemtime($cssFile);
 
 	// The core package is not a plugin ("bootstrap-*" excludes it), but its
-	// scss is compiled too, so an update of sy/bootstrap must rebuild as well.
+	// scss is compiled too, so an update of sy/bootstrap must be reported.
 	$packages = [$vendor . '/sy/bootstrap'];
 	foreach (sy_plugins($vendor) as $dir) $packages[] = $dir;
 	foreach ($packages as $dir) {
@@ -503,7 +499,7 @@ function sy_doctor(string $root, string $vendor, array $config): array {
 	}
 
 	if (is_file($css) and sy_needs_build($vendor, $css)) {
-		$lines[] = 'warning: assets/css/app.css is older than a plugin SCSS or an installed package (run sy build)';
+		$lines[] = 'warning: assets/css/app.css is older than a plugin SCSS (run sy build)';
 	}
 
 	return ['lines' => $lines, 'ok' => $ok];
@@ -529,12 +525,12 @@ function sy_install(string $root, array $options = []): int {
 
 	foreach (sy_sync($root, $vendor, empty($options['no-templates'])) as $line) sy_out($line);
 
-	$css = $root . '/assets/css/app.css';
-	if (empty($options['no-build']) and sy_needs_build($vendor, $css)) {
-		// A stopped Docker or a broken npm must not block the rest of the
-		// install: the migrations still run, the next install retries the
-		// build, and sy doctor reports the missing or stale CSS. `sy build`,
-		// the explicit verb, keeps failing so the caller gets the exit code.
+	// The build runs on every install, with no freshness test: the dates a
+	// dist archive carries are not a reliable signal, so a skipped build is a
+	// plugin no one can see. A stopped Docker or a broken npm must not block
+	// the rest of the install: the migrations still run, sy doctor reports the
+	// stale CSS, and `sy build` keeps the exit code for the caller.
+	if (empty($options['no-build'])) {
 		if (sy_build($root, $config) !== 0) {
 			sy_out('warning: build failed, assets/css/app.css unchanged (run sy build)');
 		}
@@ -553,7 +549,7 @@ sy — project installer
 
   sy install            Idempotent: generate the missing INI files, run
                         extra.sy.install, open the writable directories,
-                        synchronise the plugin files, build when stale,
+                        synchronise the plugin files, build the assets,
                         migrate when the project is configured. A failed
                         build is a warning, not an error: the migration
                         still runs and sy build keeps failing.

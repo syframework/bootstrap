@@ -128,54 +128,12 @@ class ConsoleTest extends TestCase {
 		$this->assertFalse(\sy_needs_build($this->dir . '/vendor', $this->dir . '/assets/css/app.css'));
 	}
 
-	public function testInstallRebuildsWhenComposerChangedTheDependencySet() {
-		$this->writeJson('composer.json', [
-			'config' => ['vendor-dir' => 'vendor'],
-			'extra'  => ['sy' => ['build' => 'gulp build']],
-		]);
-		$this->write('vendor/composer/installed.json', '[]');
-		touch($this->dir . '/vendor/composer/installed.json', time() - 7200);
-		$this->write('assets/css/app.css', 'compiled');
-		touch($this->dir . '/assets/css/app.css', time() - 3600);
-
-		$commands = [];
-		$GLOBALS['sy_run'] = function ($command, $tty) use (&$commands) {
-			$commands[] = $command;
-			return 0;
-		};
-
-		// composer require: the new dependency set is newer than the build.
-		touch($this->dir . '/vendor/composer/installed.json', time());
-		$this->assertSame(0, \sy_install($this->dir));
-		$this->assertCount(1, array_values(array_filter($commands, fn ($c) => str_contains($c, 'gulp'))));
-	}
-
 	public function testNeedsBuildCreatesTheCompiledCssOfAPluginlessProject() {
 		// The skeleton ships protected/scss/app.scss: a project with no plugin
 		// still links assets/css/app.css, so a missing file always builds.
 		mkdir($this->dir . '/vendor/sy', 0777, true);
 
 		$this->assertTrue(\sy_needs_build($this->dir . '/vendor', $this->dir . '/assets/css/app.css'));
-	}
-
-	public function testNeedsBuildFollowsTheDependencySetComposerWrote() {
-		// A dist archive carries the dates of its entries: a package installed
-		// after the last build can look older than the compiled CSS, so the
-		// SCSS timestamps alone skip the rebuild and the plugin styles are
-		// never compiled. installed.json is the set the build must reflect.
-		$css  = $this->dir . '/assets/css/app.css';
-		$this->write('vendor/sy/bootstrap-article/scss/article.scss', 'body{}');
-		touch($this->dir . '/vendor/sy/bootstrap-article/scss/article.scss', time() - 7200);
-		$this->write('vendor/composer/installed.json', '[]');
-		touch($this->dir . '/vendor/composer/installed.json', time() - 7200);
-		$this->write('assets/css/app.css', 'compiled');
-		touch($css, time() - 3600);
-
-		$this->assertFalse(\sy_needs_build($this->dir . '/vendor', $css));
-
-		// composer require: the dependency set is newer than the last build.
-		touch($this->dir . '/vendor/composer/installed.json', time());
-		$this->assertTrue(\sy_needs_build($this->dir . '/vendor', $css));
 	}
 
 	public function testNeedsBuildCoversTheCoreScss() {
@@ -346,6 +304,43 @@ class ConsoleTest extends TestCase {
 		$this->assertSame(4, \sy_exec('exit 4', true));
 	}
 
+	public function testInstallBuildsOnEveryPass() {
+		// No freshness test on purpose: a package installed from a dist archive
+		// carries the dates of the archive, so a comparison can skip the build
+		// of a plugin whose styles were never compiled. The build is cheap next
+		// to a missing stylesheet.
+		$this->writeJson('composer.json', [
+			'config' => ['vendor-dir' => 'vendor'],
+			'extra'  => ['sy' => ['build' => 'gulp build']],
+		]);
+		$this->write('assets/css/app.css', 'compiled');
+		touch($this->dir . '/assets/css/app.css', time() + 7200);
+
+		$commands = [];
+		$GLOBALS['sy_run'] = function ($command, $tty) use (&$commands) {
+			$commands[] = $command;
+			return 0;
+		};
+
+		$this->assertSame(0, \sy_install($this->dir));
+		$this->assertSame(0, \sy_install($this->dir));
+
+		// Two installs, two builds, even though the CSS is newer than its SCSS.
+		$this->assertCount(2, array_values(array_filter($commands, fn ($c) => str_contains($c, 'gulp'))));
+	}
+
+	public function testInstallSkipsTheBuildWhenAsked() {
+		$this->writeJson('composer.json', [
+			'config' => ['vendor-dir' => 'vendor'],
+			'extra'  => ['sy' => ['build' => 'gulp build']],
+		]);
+		$GLOBALS['sy_run'] = function ($command, $tty) {
+			return 0;
+		};
+
+		$this->assertSame(0, \sy_install($this->dir, ['no-build' => true]));
+	}
+
 	public function testInstallWarnsWhenTheBuildFails() {
 		// A stopped Docker or a broken npm must not block the install: the
 		// migrations still run, and the next install retries the build.
@@ -409,10 +404,13 @@ class ConsoleTest extends TestCase {
 
 		$this->assertSame(0, \sy_install($this->dir));
 
-		// No second build, only the schema pass again.
-		$this->assertSame([], array_values(array_filter($commands, fn ($c) => str_contains($c, 'gulp'))));
-		$this->assertCount(2, $first);
-		$this->assertCount(2, $commands);
+		// The second pass rebuilds the assets and replays the schema, and
+		// nothing else: the directories keep their permissions and no file is
+		// copied twice.
+		$this->assertCount(1, array_values(array_filter($commands, fn ($c) => str_contains($c, 'gulp'))));
+		$this->assertCount(3, $first);
+		$this->assertCount(3, $commands);
+		$this->assertSame(0777, fileperms($this->dir . '/protected/log') & 0777);
 	}
 
 	public function testDoctorWarnsWhenAWritableDirectoryIsNotOpened() {
@@ -462,16 +460,14 @@ class ConsoleTest extends TestCase {
 		$this->write('assets/css/app.css', 'compiled');
 		touch($this->dir . '/assets/css/app.css', time() - 3600);
 
-		// Installed after the build, with the older dates of its dist archive:
-		// the timestamps look fine, the styles are not in the compiled CSS.
+		// A plugin SCSS edit after the last build: `sy install` rebuilds
+		// blindly, `sy doctor` is the one that names the staleness.
 		$this->write('vendor/sy/bootstrap-article/scss/article.scss', 'body{}');
-		touch($this->dir . '/vendor/sy/bootstrap-article/scss/article.scss', time() - 7200);
-		$this->write('vendor/composer/installed.json', '[]');
-		touch($this->dir . '/vendor/composer/installed.json', time());
+		touch($this->dir . '/vendor/sy/bootstrap-article/scss/article.scss', time());
 
 		$report = \sy_doctor($this->dir, $this->dir . '/vendor', []);
 		$this->assertStringContainsString(
-			'warning: assets/css/app.css is older than a plugin SCSS or an installed package (run sy build)',
+			'warning: assets/css/app.css is older than a plugin SCSS (run sy build)',
 			implode("\n", $report['lines'])
 		);
 		// The next install fixes it: a warning, not a failure.

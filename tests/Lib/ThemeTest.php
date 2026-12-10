@@ -43,6 +43,11 @@ class ThemeTest extends TestCase {
 		// caller answers with something it resolved itself.
 		$this->assertSame('light', Theme::current(ThemeNoMethod::class));
 		$this->assertSame('dark', Theme::current(ThemeFixture::class));
+
+		// A declared owner that does not exist degrades, it does not fatal:
+		// a project that names a class it has not shipped keeps a light editor.
+		Theme::owner('\Sy\Test\Lib\NoSuchThemeOwner');
+		$this->assertSame('light', Theme::current());
 	}
 
 	public function testAnOwnerCannotBeClearedByAccident() {
@@ -62,9 +67,10 @@ class ThemeTest extends TestCase {
 	}
 
 	public function testAMissingOwnerFallsBackToLight() {
-		// The theme is a `sy/project` convention: a project that replaced the
-		// component keeps a working editor, on the light skin.
-		$this->assertSame('light', Theme::current('\Project\Component\Nav\ThemeButton'));
+		// A name nothing defines, deliberately not `Theme::COMPONENT`: this
+		// test measures the guard, and the project class may well be installed
+		// in the environment that runs it.
+		$this->assertSame('light', Theme::current('\Sy\Test\Lib\NoSuchThemeOwner'));
 	}
 
 	public function testAnOwnerWithoutTheMethodFallsBackToLight() {

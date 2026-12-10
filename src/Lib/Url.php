@@ -94,6 +94,73 @@ class Url {
 	}
 
 	/**
+	 * URL of a static asset, stamped so a new build reaches the browser.
+	 *
+	 * The browser keeps `app.css` / `app.js` for a long time, and a service
+	 * worker that answers `StaleWhileRevalidate` on styles and scripts serves
+	 * the cached copy whatever the server says: only a new URL delivers a new
+	 * build. `EditorAssets::version()` does the same for the engine files.
+	 *
+	 * The stamp is `PROJECT_VERSION`, then the file mtime — the release number
+	 * is the readable part, the mtime guarantees that a build which forgot to
+	 * bump the version still breaks the cache. It costs a `stat` (0.1 µs),
+	 * never a read, never a content hash (`sha1_file()` on a 250 KB bundle is
+	 * 369 µs). Both halves are optional: without `PROJECT_VERSION` and without
+	 * a readable file the URL is returned untouched, so a project that has not
+	 * adopted `PROJECT_DIR` keeps working.
+	 *
+	 * @param  string      $path Path below the project root: `assets/css/app.css`
+	 * @param  string|null $root Server path of the project root; `PROJECT_DIR`
+	 *                           when omitted, no stamp on disk otherwise
+	 * @return string
+	 */
+	public static function asset($path, $root = null) {
+		$path = '/' . ltrim((string) $path, '/');
+		$url  = (defined('WEB_ROOT') ? (string) WEB_ROOT : '') . $path;
+
+		// A query string belongs to the URL, not to the file: `/app.css?x=1`
+		// must be stat-ed as `/app.css` and stamped with `&v=`.
+		$version = self::assetVersion(self::assetRoot($root) . explode('?', $path, 2)[0]);
+		if ($version === '') return $url;
+
+		return $url . (strpos($url, '?') === false ? '?' : '&') . 'v=' . rawurlencode($version);
+	}
+
+	/**
+	 * Version appended to the URL of one asset.
+	 *
+	 * @param  string $file Server path of the served file, `''` when unknown
+	 * @return string       Empty when there is nothing to stamp
+	 */
+	public static function assetVersion($file) {
+		$version = defined('PROJECT_VERSION') ? trim((string) PROJECT_VERSION) : '';
+
+		// `is_file()` before `filemtime()`: the stamp must survive a project
+		// that serves its assets from a CDN and keeps no copy on disk.
+		if (is_string($file) and $file !== '' and is_file($file)) {
+			$mtime = (string) filemtime($file);
+			$version = $version === '' ? $mtime : $version . '.' . $mtime;
+		}
+
+		return $version;
+	}
+
+	/**
+	 * Server path of the project root: the argument, then `PROJECT_DIR`.
+	 *
+	 * The framework cannot guess it — it lives in `vendor/`, whose directory is
+	 * a Composer setting, and a `path` repository installs it elsewhere through
+	 * a symlink — so the project names it once in its `conf.php`.
+	 *
+	 * @param  string|null $root
+	 * @return string      Empty when the root is unknown
+	 */
+	private static function assetRoot($root) {
+		if (is_string($root) and $root !== '') return rtrim($root, '/');
+		return defined('PROJECT_DIR') ? rtrim((string) PROJECT_DIR, '/') : '';
+	}
+
+	/**
 	 * Create a referer in session
 	 *
 	 * @param string $referer

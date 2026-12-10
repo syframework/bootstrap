@@ -225,4 +225,50 @@ class UrlTest extends TestCase {
 		}
 	}
 
+
+	/**
+	 * Avatars.
+	 *
+	 * The local file wins over libravatar, and it carries the stamp of its
+	 * mtime — alone, without `PROJECT_VERSION`: an avatar is not built by a
+	 * release, so a deployment must not invalidate every avatar URL.
+	 */
+	public function testAvatarFallsBackToLibravatar() {
+		$url = Url::avatar('nobody@example.test');
+
+		$this->assertStringStartsWith('https://seccdn.libravatar.org/avatar/', $url);
+		$this->assertStringContainsString(md5('nobody@example.test'), $url);
+	}
+
+	public function testAvatarWithoutEmailIsThePlaceholder() {
+		$this->assertStringStartsWith('data:image/svg+xml;base64,', Url::avatar(''));
+	}
+
+	public function testUploadedAvatarIsStampedWithItsMtime() {
+		$email = 'stamped@example.test';
+		$md5   = md5($email);
+		$file  = AVATAR_DIR . "/$md5.webp";
+		$dir   = dirname($file);
+		if (!is_dir($dir)) mkdir($dir, 0777, true);
+		file_put_contents($file, 'webp');
+		touch($file, 1700000000);
+
+		try {
+			$this->assertSame(
+				PROJECT_URL . AVATAR_ROOT . "/$md5.webp?v=1700000000",
+				Url::avatar($email)
+			);
+
+			// A re-upload moves the URL: neither the browser nor the service
+			// worker keeps the previous picture.
+			touch($file, 1700000100);
+			$this->assertSame(
+				PROJECT_URL . AVATAR_ROOT . "/$md5.webp?v=1700000100",
+				Url::avatar($email)
+			);
+		} finally {
+			unlink($file);
+		}
+	}
+
 }

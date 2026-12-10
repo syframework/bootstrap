@@ -172,4 +172,57 @@ class UrlTest extends TestCase {
 		);
 	}
 
+
+	/**
+	 * Stamped asset URLs.
+	 *
+	 * `PROJECT_VERSION` / `PROJECT_DIR` belong to a project, so the cases that
+	 * need a root pass it explicitly and the version is left to the project.
+	 */
+	public function testAssetUrlWithoutAnythingToStamp() {
+		// No version constant and no readable file: the URL comes back as is,
+		// so a project that has not adopted PROJECT_DIR keeps working.
+		$this->assertSame('/webroot/assets/css/missing.css', Url::asset('assets/css/missing.css', sys_get_temp_dir()));
+	}
+
+	public function testAssetUrlIsStampedWithTheMtime() {
+		$dir = $this->assetDir();
+		$url = Url::asset('assets/css/app.css', $dir);
+
+		$this->assertSame('/webroot/assets/css/app.css?v=' . filemtime($dir . '/assets/css/app.css'), $url);
+		$this->assertSame($url, Url::asset('assets/css/app.css', $dir . '/'));
+	}
+
+	public function testAssetPathIsStatEdWithoutItsQueryString() {
+		$dir  = $this->assetDir();
+		$url  = Url::asset('assets/css/app.css?theme=dark', $dir);
+
+		// The query belongs to the URL, not to the file, and the separator
+		// must be `&`.
+		$this->assertStringContainsString('?theme=dark&v=', $url);
+		$this->assertStringEndsWith((string) filemtime($dir . '/assets/css/app.css'), $url);
+	}
+
+	public function testAssetVersionIsEmptyWithoutAFile() {
+		$this->assertSame('', Url::assetVersion(''));
+		$this->assertSame('', Url::assetVersion(sys_get_temp_dir() . '/nope.css'));
+	}
+
+	/** Temp tree holding `assets/css/app.css`, removed on teardown. */
+	private function assetDir(): string {
+		$dir = sys_get_temp_dir() . '/sy-asset-' . bin2hex(random_bytes(4));
+		mkdir($dir . '/assets/css', 0777, true);
+		file_put_contents($dir . '/assets/css/app.css', 'body{}');
+		return $dir;
+	}
+
+	public function tearDown(): void {
+		foreach (glob(sys_get_temp_dir() . '/sy-asset-*') as $dir) {
+			@unlink($dir . '/assets/css/app.css');
+			@rmdir($dir . '/assets/css');
+			@rmdir($dir . '/assets');
+			@rmdir($dir);
+		}
+	}
+
 }

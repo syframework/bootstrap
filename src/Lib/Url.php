@@ -134,15 +134,30 @@ class Url {
 	 */
 	public static function assetVersion($file) {
 		$version = defined('PROJECT_VERSION') ? trim((string) PROJECT_VERSION) : '';
+		$mtime   = self::fileStamp($file);
+		if ($mtime === '') return $version;
+
+		return $version === '' ? $mtime : $version . '.' . $mtime;
+	}
+
+	/**
+	 * Modification time of one file, as a stamp of its content.
+	 *
+	 * Alone, without `PROJECT_VERSION`: a file the release does not build — an
+	 * uploaded avatar — must not change URL when the application is deployed,
+	 * or every deployment would re-download files that did not move.
+	 *
+	 * @param  string $file
+	 * @return string      Empty when there is no readable file
+	 */
+	private static function fileStamp($file) {
+		// Explicit early return: `and` binds tighter than `?:` would suggest,
+		// and a ternary over it silently returns a boolean.
+		if (!is_string($file) or $file === '' or !is_file($file)) return '';
 
 		// `is_file()` before `filemtime()`: the stamp must survive a project
 		// that serves its assets from a CDN and keeps no copy on disk.
-		if (is_string($file) and $file !== '' and is_file($file)) {
-			$mtime = (string) filemtime($file);
-			$version = $version === '' ? $mtime : $version . '.' . $mtime;
-		}
-
-		return $version;
+		return (string) filemtime($file);
 	}
 
 	/**
@@ -189,9 +204,13 @@ class Url {
 	 */
 	public static function avatar($email) {
 		if (empty($email)) return 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxNiIgaGVpZ2h0PSIxNiIgZmlsbD0iY3VycmVudENvbG9yIiBjbGFzcz0iYmkgYmktcGVyc29uLWNpcmNsZSIgdmlld0JveD0iMCAwIDE2IDE2Ij4KICA8cGF0aCBkPSJNMTEgNmEzIDMgMCAxIDEtNiAwIDMgMyAwIDAgMSA2IDB6Ii8+CiAgPHBhdGggZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNMCA4YTggOCAwIDEgMSAxNiAwQTggOCAwIDAgMSAwIDh6bTgtN2E3IDcgMCAwIDAtNS40NjggMTEuMzdDMy4yNDIgMTEuMjI2IDQuODA1IDEwIDggMTBzNC43NTcgMS4yMjUgNS40NjggMi4zN0E3IDcgMCAwIDAgOCAxeiIvPgo8L3N2Zz4=';
-		$md5 = md5(strtolower(trim($email)));
-		if (file_exists(AVATAR_DIR . "/$md5.webp")) {
-			return PROJECT_URL . AVATAR_ROOT . "/$md5.webp";
+		$md5  = md5(strtolower(trim($email)));
+		$file = AVATAR_DIR . "/$md5.webp";
+		if (is_file($file)) {
+			// Stamped like an asset, mtime only: a re-uploaded avatar changes
+			// its URL, so neither the browser nor the service worker keeps the
+			// old picture — no purge and no `?time()` needed.
+			return PROJECT_URL . AVATAR_ROOT . "/$md5.webp?v=" . rawurlencode(self::fileStamp($file));
 		} else {
 			// TODO: libravatar federated servers
 			return "https://seccdn.libravatar.org/avatar/$md5?d=" . urlencode("https://api.dicebear.com/9.x/avataaars/svg?seed=$md5");

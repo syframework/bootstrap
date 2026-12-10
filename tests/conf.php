@@ -23,3 +23,7 @@ define('ACTION_PARAM', 'action_param');
 define('LANG_DIR', __DIR__);
 define('LANG', 'fr');
 define('LANGS', ['fr' => 'Fran&ccedil;ais', 'en' => 'English', 'es' => 'Espa&ntilde;ol', 'it' => 'Italiano']);
+define('PROJECT_URL', 'https://example.test');
+// Uploaded avatars: a directory the tests own, cleaned by UrlTest.
+define('AVATAR_DIR', sys_get_temp_dir() . '/sy-avatar');
+define('AVATAR_ROOT', '/upload/avatar');
